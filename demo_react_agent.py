@@ -150,13 +150,15 @@ def get_completion(msg):
 
 
 def single_agent(query: str):
-    max_turns = 5
+    max_turns = 100
     current_turns = 1
     next_message = {"role": "user", "content": query}
     while current_turns <= max_turns:
         
         message = get_completion(next_message)
-        print(message['content'])
+        print(f"模型输出 content : {message['content']}")
+        print(f"模型输出 : {message}")
+        
         if message['tool_calls']:
             func_call_id = message['tool_calls'][0].id
             func_kwargs = json.loads(message['tool_calls'][0].function.arguments)
@@ -169,6 +171,7 @@ def single_agent(query: str):
 
 
 if __name__ == '__main__':
-    query = "比赛场上，篮球队员人数乘以橄榄球队员。这个结果是多少"
+    query = "比赛场上，篮球队员人数乘以足球队员。这个结果是多少"
     single_agent(query=query)
+    print("")
     
