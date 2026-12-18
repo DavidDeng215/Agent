@@ -2,7 +2,8 @@ import asyncio
 import time
 from typing import List, Optional
 from pydantic import BaseModel
-from agents import Agent,   Runner, function_tool
+from agents import Agent,   Runner, function_tool, handoff
+from agents.extensions.handoff_filters import remove_all_tools
 import setting.local_setting
 
 import logging
@@ -33,70 +34,78 @@ def divide_by_two(number: float) -> float:
 
 add_one_agent = Agent(
     name="AddOneAgent",
-    instructions="你是一个专门将输入""数字加1的代理，使用add_one工具。返回你做了什么，以及结果返回",
-    tools=[add_one], 
+    instructions=(
+        "你是一个专门将输入数字加1的代理。"
+        "规则：1. 你只拥有 add_one 这一个工具，不要调用任何 transfer_to_addoneagent、transfer_to_subtractoneagent 等其他工具。"
+        "2. 调用 add_one 得到结果后，立即使用 transfer_to_delegateagent 交还给 Delegate Agent，并在交接输入中写明结果数字。"
+    ),
+    tools=[add_one],
     model="qwen3.8-flash"
 )
 
 subtract_one_agent = Agent(
     name="SubtractOneAgent",
-    instructions="你是一个专门将输入""数字减1的代理，使用subtract_one工具。返回你做了什么，以及结果返回",
-    tools=[subtract_one], 
+    instructions=(
+        "你是一个专门将输入数字减1的代理。"
+        "规则：1. 你只拥有 subtract_one 这一个工具，不要调用任何 transfer_to_addoneagent、transfer_to_subtractoneagent 等其他工具。"
+        "2. 调用 subtract_one 得到结果后，立即使用 transfer_to_delegateagent 交还给 Delegate Agent，并在交接输入中写明结果数字。"
+    ),
+    tools=[subtract_one],
     model="qwen3.8-flash"
 )
 
 multiply_one_agent = Agent(
     name="MultiplyOneAgent",
-    instructions="你是一个专门将输入""数字乘以2的代理，使用multiply_by_two工具。返回你做了什么，以及结果返回",
-    tools=[multiply_by_two], 
+    instructions=(
+        "你是一个专门将输入数字乘以2的代理。"
+        "规则：1. 你只拥有 multiply_by_two 这一个工具，不要调用任何 transfer_to_addoneagent、transfer_to_subtractoneagent 等其他工具。"
+        "2. 调用 multiply_by_two 得到结果后，立即使用 transfer_to_delegateagent 交还给 Delegate Agent，并在交接输入中写明结果数字。"
+    ),
+    tools=[multiply_by_two],
     model="qwen3.8-flash"
 )
 
 divide_one_agent = Agent(
     name="DivideOneAgent",
-    instructions="你是一个专门将输入""数字除以2的代理，使用divide_by_two工具。返回你做了什么，以及结果返回",
-    tools=[divide_by_two], 
+    instructions=(
+        "你是一个专门将输入数字除以2的代理。"
+        "规则：1. 你只拥有 divide_by_two 这一个工具，不要调用任何 transfer_to_addoneagent、transfer_to_subtractoneagent 等其他工具。"
+        "2. 调用 divide_by_two 得到结果后，立即使用 transfer_to_delegateagent 交还给 Delegate Agent，并在交接输入中写明结果数字。"
+    ),
+    tools=[divide_by_two],
     model="qwen3.8-flash"
 )
 
 delegate_agent = Agent(
     name="Delegate Agent",
-    # instructions="""
-    #     你是一个调度委托，负责将当前数字转换目标数字。
-    # 你的任务是：
-    # 1. 分析当前数字与目标数字的差值，推理哪种操作（加1、减1、乘以2、除以2）达成目标的最终步骤越少越好. 
-    # 2. 考虑操作历史，避免无限循环（如反复加1、减1），尽量用最少的步骤完成目标数字，根据推理Handoff到合适的agent
-    # 3. 当任务完成后输出：我完成了
-    # """,
     instructions="""
-    你是一个调度器，负责把其实数字转换成目标数字.
-    规则：
-    1. 你的可用工具是各种运算法子代理（add_one_agent等). 先推理转换的最短步骤作为计划。按计划来依次调用对应的子代理进行运算和交互.
-    2. 避免来回无效的操作，（如反复加1 和减1）
-    3. 当前数字等于目标数字时，直接输出：我完成了， 最终结果，同时不再调用任何工具.
+    你是一个调度委托，负责将当前数字转换为目标数字。
+    你的任务是：
+    1. 分析当前数字与目标数字的差值，推理哪种操作（加1、减1、乘以2、除以2）达成目标的最终步骤越少越好。
+    2. 考虑操作历史，避免无限循环（如反复加1、减1），尽量用最少的步骤完成目标数字，根据推理 Handoff 到合适的 agent。
+    3. Handoff 时必须在交接输入中带上当前数字和目标数字。
+    4. 收到子代理交还的结果后，继续推理下一步；当当前数字等于目标数字时输出：我完成了
+    5. 你的可用交接工具名只有这4个, 必须原样调用, 禁止添加任何前缀(尤其不要加 mcp__local__):
+       transfer_to_addoneagent、transfer_to_subtractoneagent、transfer_to_multiplyoneagent、transfer_to_divideoneagent
+    6. add_one、subtract_one、multiply_by_two、divide_by_two 是子代理专属工具, 你没有这些工具, 禁止直接调用;
+       需要运算时必须通过上面的 transfer_to_* 交接给对应子代理。
     """,
-    tools=[
-        add_one_agent.as_tool(
-            tool_name="add_one_agent",
-            tool_description="将一个数字 加 1， 输入当前数字，返回加 1后的数字"),
-        
-        subtract_one_agent.as_tool(
-            tool_name="subtract_one_agent",
-            tool_description="将一个数字减 1，输入当前数字，返回减 1 后的数字",
-        ),
-
-        multiply_one_agent.as_tool(
-            tool_name="multiply_one_agent",
-            tool_description="将一个数字乘以 2，输入当前数字，返回乘以 2 后的数字",
-        ),
-        divide_one_agent.as_tool(
-            tool_name="divide_one_agent",
-            tool_description="将一个数字除以 2，输入当前数字，返回除以 2 后的数字",
-        ),        
+    # 步骤1: handoff 时剥离历史中的工具调用记录(remove_all_tools),
+    # 子代理看不到 transfer_to_* 的"模仿素材", 只带着交接输入工作
+    handoffs=[
+        handoff(add_one_agent, input_filter=remove_all_tools),
+        handoff(subtract_one_agent, input_filter=remove_all_tools),
+        handoff(multiply_one_agent, input_filter=remove_all_tools),
+        handoff(divide_one_agent, input_filter=remove_all_tools),
     ],
-    # handoffs=[add_one_agent, subtract_one_agent, multiply_one_agent, divide_one_agent],
     model="qwen3.8-flash"
 )
+
+# 步骤2: 给每个子代理合法的"回程"通道 —— 完成后 transfer 回 Delegate Agent
+# nest_handoff_history=True: 回程时把子代理的原始工具调用折叠成嵌套摘要,
+# Delegate 看不到 add_one/subtract_one 等裸工具名, 不会模仿直接调用
+for _sub_agent in (add_one_agent, subtract_one_agent, multiply_one_agent, divide_one_agent):
+    _sub_agent.handoffs.append(handoff(delegate_agent, nest_handoff_history=True))
 
 async def tramsform_number(initial_number: float, target_number: float):
     """使用可用工具将初始数字转换为目标数字"""
@@ -118,7 +127,7 @@ async def tramsform_number(initial_number: float, target_number: float):
             raise ValueError(f"在 {max_turns}。 最终数字：{current_number}")
         
         # 准备调度代理的输入
-        result = Runner.run_streamed(delegate_agent, input=history, max_turns=max_turns)
+        result = Runner.run_streamed(delegate_agent, input=history, max_turns=40)
         
         async for event in result.stream_events():
             if event.type == "agent_updated_stream_event":
@@ -126,10 +135,12 @@ async def tramsform_number(initial_number: float, target_number: float):
                 print(f"Debug > Agent 已切换至 {new_agent_name}")
                 
         turn += 1
-        history = result.to_input_list() # 更新对话内容
+        # 步骤3: 收敛历史 —— 保留开头的任务描述(初始/目标数字) + 最近6条, 避免上下文膨胀带偏小模型
+        full_history = result.to_input_list()
+        history = full_history[:1] + full_history[-6:]
         talk = f"Agent({result.last_agent.name}) >: {result.final_output}"
         print(f"talk : {talk}")
-        
+
         history.append({"role": "user", "content": "检查目前的进度，并做出新的推理和决策"})
         if "我完成了" in result.final_output:
             print(f"Debug > Agent({agent.name})")
